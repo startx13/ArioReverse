@@ -212,10 +212,6 @@ Do not expose the current implementation directly to the public Internet.
 - [ ] Dynamic configuration reload
 - [ ] Solaris compatibility testing
 
-## License
-
-To be determined.
-
 ## About ArioSoft
 
 ArioSoft is an independent experimental software development project dedicated to reinventing the wheel for educational purposes, technical curiosity and questionable entertainment.
