@@ -61,9 +61,6 @@ public class ProxyLog
     
     private static boolean shouldPrint(LogLevel lvl)
     {
-        if (optMatrix[level.ordinal()][lvl.ordinal()]) {
-            return true;
-        }
-        return false;
+        return optMatrix[level.ordinal()][lvl.ordinal()];
     }
 }
