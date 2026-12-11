@@ -1,0 +1,13 @@
+/build/
+/dist/
+/nbproject/private/
+*.class
+*.log
+
+# Configurazione personale
+ario_reverse.xml
+
+# Certificati e chiavi private
+*.p12
+*.jks
+*.key
