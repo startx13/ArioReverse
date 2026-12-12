@@ -1,77 +1,87 @@
 # ArioReverse
 
-**A lightweight, dependency-free reverse proxy written entirely in Java.**
+**A lightweight, dependency-free HTTP/HTTPS reverse proxy written entirely in Java.**
+
+![Java](https://img.shields.io/badge/Java-27-orange)
+![Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen)
+![HTTPS](https://img.shields.io/badge/HTTPS-supported-brightgreen)
+![License](https://img.shields.io/badge/license-GPL--3.0-blue)
+![Status](https://img.shields.io/badge/status-experimental-yellow)
 
 *An ArioSoft project — The Peak of Useless Tech.*
 
----
-
 ## About
 
-ArioReverse is a lightweight HTTP reverse proxy designed for homelabs, private networks, self-hosted services and experimental infrastructure.
+ArioReverse is a lightweight reverse proxy designed for homelabs, private networks, self-hosted services and experimental infrastructure.
 
-The project was born from a simple idea: why install an existing reverse proxy when you can write your own?
+Built exclusively with the Java Standard Library, it combines hostname-based routing, TLS termination and virtual-thread concurrency without external frameworks or runtime libraries.
 
-ArioReverse relies exclusively on the Java Standard Library, without external frameworks or dependencies.
+The project was born from a simple idea: **why install an existing reverse proxy when you can write your own?**
 
 ## Features
 
-- Hostname-based routing
-- HTTP and HTTPS upstream connections
-- TLS 1.3 support
-- Virtual thread concurrency
-- Bidirectional data streaming
-- Thread-safe routing table
-- XML-based configuration
-- Graphical configuration file selector
-- Custom multi-level logging engine
-- Millisecond-precision timestamps
-- Configurable listening port
-- Zero external dependencies
+- Concurrent HTTP and optional HTTPS listeners.
+- Client-side TLS termination using a Java-compatible keystore (including PKCS#12).
+- Independent HTTP or HTTPS upstream connections, with TLS 1.3 support subject to JVM and peer negotiation.
+- Hostname-based routing using the HTTP `Host` header.
+- Virtual threads for client handling and bidirectional streaming.
+- Thread-safe routing table backed by `ConcurrentHashMap`.
+- XML-based configuration with basic XXE protection.
+- Graphical configuration file selector when a desktop environment is available.
+- Custom multi-level logging with millisecond-precision timestamps.
+- Initial read and TLS handshake timeouts, a 32 KiB initial header limit, and HTTP 404 responses for unknown hosts.
+- Zero external runtime dependencies.
 
 ## Architecture
 
-ArioReverse reads the initial HTTP request, extracts the Host header, identifies the appropriate backend and establishes a bidirectional connection.
-
 ```text
-                    Client
-                       |
-                       v
-                 ArioReverse
-                       |
-                  RouteTable
-                 /          \
-                v            v
-          HTTP Backend   HTTPS Backend
+                  Clients
+                     |
+          +----------+----------+
+          |                     |
+     HTTP listener        HTTPS listener
+          |              (TLS termination)
+          +----------+----------+
+                     |
+               ClientHandler
+               Read HTTP Host
+                     |
+                 RouteTable
+                     |
+          +----------+----------+
+          |                     |
+     HTTP backend         HTTPS backend
 ```
 
-The backend is selected once per TCP connection.
+Each incoming connection is assigned a virtual thread. HTTPS clients complete a TLS handshake before the initial HTTP headers are parsed. The backend is selected once per TCP connection, after which the original headers and subsequent traffic are streamed bidirectionally.
+
+Client-side and upstream TLS are independent: all four combinations are supported.
+
+| Client → ArioReverse | ArioReverse → Backend |
+| --- | --- |
+| HTTP | HTTP |
+| HTTP | HTTPS |
+| HTTPS | HTTP |
+| HTTPS | HTTPS |
 
 ## Requirements
 
-- Java Development Kit 27 for the current project build configuration
-- Apache Ant or Apache NetBeans
-- A compatible operating system
-- Network connectivity to the configured backends
+- JDK 27, as specified by the current NetBeans build configuration.
+- Apache Ant or Apache NetBeans to build the project.
+- Network access to the configured backends.
+- A keystore containing a private key and its certificate when HTTPS is enabled.
 
-The underlying virtual thread API requires Java 21 or later.
+The virtual thread API itself is available starting with Java 21. Using an older JDK than the configured target requires adjusting the build configuration.
 
-## Installation
-
-Clone the repository:
+## Build and run
 
 ```bash
 git clone https://github.com/startx13/ArioReverse.git
 cd ArioReverse
-```
-
-Build the project:
-
-```bash
 ant clean jar
 ```
 
-Run ArioReverse:
+Create `ario_reverse.xml` in your working directory using the example below, then start the application:
 
 ```bash
 java -jar dist/ArioReverse.jar
@@ -79,27 +89,30 @@ java -jar dist/ArioReverse.jar
 
 Alternatively, open the project directly in Apache NetBeans.
 
+If the configuration file is missing, ArioReverse opens a file chooser in graphical environments. In headless environments, the missing configuration causes startup to fail.
+
 ## Configuration
 
-ArioReverse uses an XML configuration file named `ario_reverse.xml`.
+### Example: HTTP and HTTPS
 
-The application automatically searches for this file in its working directory. If the file cannot be found, a graphical file selection dialog is displayed when a graphical environment is available.
-
-### Example configuration
+Save the following as `ario_reverse.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
-
 <ArioReverse>
-
     <Settings>
         <ListenAddress>0.0.0.0</ListenAddress>
         <ListenPort>8080</ListenPort>
         <LogLevel>INFO</LogLevel>
+
+        <Https>
+            <Port>8443</Port>
+            <KeyStorePath>arioreverse.p12</KeyStorePath>
+            <KeyStorePassword>changeit</KeyStorePassword>
+        </Https>
     </Settings>
 
     <Routes>
-
         <Route host="homeassistant.example.com">
             <IP>192.168.1.10</IP>
             <Port>8123</Port>
@@ -111,53 +124,135 @@ The application automatically searches for this file in its working directory. I
             <Port>8006</Port>
             <SSL>true</SSL>
         </Route>
-
     </Routes>
-
 </ArioReverse>
 ```
 
-Each route associates an incoming hostname with a backend IP address, port and TLS setting.
+The addresses and password above are examples. Replace them with your own values.
 
-The `SSL` parameter determines whether TLS is used between ArioReverse and the backend.
+### General settings
 
-`ListenAddress` is currently parsed and logged but is not yet applied to the listening socket.
+| XML element | Description |
+| --- | --- |
+| `ListenAddress` | Bind address for HTTPS. The HTTP listener currently binds to the wildcard address regardless of this setting. |
+| `ListenPort` | HTTP listening port. HTTP remains enabled when HTTPS is configured. |
+| `LogLevel` | Optional logging verbosity. |
+| `Https` | Optional HTTPS configuration block. Omit it for HTTP-only operation. |
 
-## Logging
+### HTTPS settings
 
-ArioReverse includes its own lightweight logging engine, based on a decision matrix for efficient log-level filtering.
+| XML element | Description |
+| --- | --- |
+| `Port` | HTTPS listening port, from 1 to 65535; must differ from `ListenPort`. |
+| `KeyStorePath` | Absolute keystore path, or a path relative to the XML configuration file. |
+| `KeyStorePassword` | Password used to load the keystore and initialize the key manager. |
 
-Supported logging levels:
+The `<Https>` block can also be placed directly under `<ArioReverse>`. The block inside `<Settings>` takes precedence if both are present.
 
-| Level | Description |
-|---|---|
-| TRACE | Detailed transport information |
-| DEBUG | Connection and TLS diagnostics |
-| INFO | General operational information |
-| WARNING | Non-critical issues |
-| ERROR | Connection and proxy errors |
-| FATAL | Critical application failures |
-| OFF | Disable logging |
+A keystore must contain at least one private-key entry with its certificate. The listener uses a JVM TLS context and its default protocol and cipher configuration.
 
-Example output:
+### Routes
 
-```text
-[2026-12-11 02:24:55.033] [INFO] Loading configuration
-[2026-12-11 02:24:55.038] [INFO] Loaded routes: 2
-[2026-12-11 02:24:55.041] [INFO] ArioReverse started
-[2026-12-11 02:24:55.041] [INFO] Listening on port 8080
+| XML element / attribute | Description |
+| --- | --- |
+| `host` | Incoming HTTP hostname. Use lowercase hostnames without a port. |
+| `IP` | Backend address. |
+| `Port` | Backend listening port. |
+| `SSL` | `true` enables TLS to the backend; `false` uses plain TCP for HTTP. |
+
+**Important:** `<Https>` controls encryption between the client and ArioReverse. `<SSL>` controls encryption between ArioReverse and the backend. They are entirely independent.
+
+## TLS certificates
+
+### Generate a self-signed certificate for local testing
+
+Use the JDK's `keytool` to create a PKCS#12 keystore:
+
+```bash
+keytool -genkeypair \
+  -alias arioreverse \
+  -keyalg RSA -keysize 2048 \
+  -validity 365 \
+  -storetype PKCS12 \
+  -keystore arioreverse.p12 \
+  -dname "CN=homeassistant.example.com" \
+  -ext "SAN=dns:homeassistant.example.com,dns:proxmox.example.com"
 ```
+
+Enter a keystore password when prompted and use the same password in the XML configuration. Keep the keystore next to the configuration file or set its absolute path.
+
+### Import an existing certificate and private key
+
+If you already have a PEM certificate chain and its private key, OpenSSL can package them into a PKCS#12 keystore:
+
+```bash
+openssl pkcs12 -export \
+  -in fullchain.pem \
+  -inkey privkey.pem \
+  -out arioreverse.p12 \
+  -name arioreverse
+```
+
+Use a certificate covering the hostnames served by the HTTPS listener. Per-route certificates and explicit SNI-based certificate configuration are not implemented. Certificates are loaded at startup; restart the application after replacing the keystore.
+
+Never commit private keys, keystores or configuration files containing real passwords. Restrict access to these files on the host.
 
 ## Testing
 
-A route can be tested without configuring a DNS server:
+No DNS changes are required for local testing.
+
+### HTTP with curl
 
 ```bash
-curl -v -H "Host: homeassistant.example.com" \
-http://localhost:8080/
+curl -v -H 'Host: homeassistant.example.com' \
+  http://127.0.0.1:8080/
 ```
 
-For permanent deployment, configure your local DNS server to resolve the desired hostnames to the ArioReverse server.
+### HTTPS with curl
+
+```bash
+curl -vk --resolve homeassistant.example.com:8443:127.0.0.1 \
+  https://homeassistant.example.com:8443/
+```
+
+`-k` disables client-side certificate verification for self-signed certificate testing only. With a trusted certificate, omit it.
+
+### Chromium
+
+```bash
+chromium --user-data-dir=/tmp/arioreverse-test \
+  --host-resolver-rules="MAP homeassistant.example.com 127.0.0.1" \
+  https://homeassistant.example.com:8443/
+```
+
+A self-signed certificate will produce a browser warning. For isolated local testing only, you can add `--ignore-certificate-errors` to this command. Do not use that flag in your everyday browser profile.
+
+For permanent deployment, configure your DNS server to resolve the desired hostnames to the ArioReverse server. Standard HTTP and HTTPS ports (80 and 443) may require additional operating-system privileges or configuration.
+
+## Logging
+
+ArioReverse includes a custom lightweight logging engine with log-level filtering and millisecond-precision timestamps.
+
+| Level | Description |
+| --- | --- |
+| `TRACE` | Detailed transport and streaming information |
+| `DEBUG` | Connection lifecycle and TLS handshake diagnostics |
+| `INFO` | General operational and routing information |
+| `WARNING` | Non-critical issues and connection timeouts |
+| `ERROR` | Proxy, connection and TLS errors |
+| `FATAL` | Critical application or configuration failures |
+| `OFF` | Disable logging |
+
+Example messages (timestamps and addresses omitted for clarity):
+
+```text
+[INFO] ArioReverse started
+[INFO] Listening for HTTP on 0.0.0.0/0.0.0.0:8080
+[INFO] Listening for HTTPS on /0.0.0.0:8443
+[DEBUG] Client TLS handshake completed: TLSv1.3
+[INFO] homeassistant.example.com -> 192.168.1.10:8123
+[TRACE] Starting bidirectional tunnel
+```
 
 ## Project structure
 
@@ -166,31 +261,38 @@ ArioReverse/
 ├── src/
 │   └── arioreverse/
 │       ├── ArioReverse.java
+│       ├── ClientHandler.java
 │       ├── Settings.java
 │       ├── Route.java
 │       ├── RouteTable.java
 │       └── ProxyLog.java
 ├── nbproject/
 ├── build.xml
-└── manifest.mf
+├── manifest.mf
+├── LICENSE
+└── README.md
 ```
 
 | Component | Responsibility |
-|---|---|
-| ArioReverse | Core proxy and transport engine |
-| Settings | XML configuration management |
-| Route | Backend definition |
-| RouteTable | Hostname-based routing |
-| ProxyLog | Logging engine |
+| --- | --- |
+| `ArioReverse` | Application entry point, listener lifecycle and connection dispatch |
+| `ClientHandler` | TLS handshakes, initial HTTP header parsing, backend selection and bidirectional transport |
+| `Settings` | XML configuration, keystore loading and HTTPS socket factory initialization |
+| `Route` | Backend address, port and TLS configuration |
+| `RouteTable` | Concurrent hostname-to-backend mapping |
+| `ProxyLog` | Multi-level logging engine |
 
-## Security and limitations
+## Security and current limitations
 
-ArioReverse is currently experimental software intended for development and trusted private networks.
+ArioReverse is experimental software intended for development and trusted private networks. HTTPS support is not, on its own, a guarantee of production-grade security.
 
-- Upstream TLS certificate verification is currently disabled.
-- Incoming client connections use unencrypted HTTP.
-- Routing is performed per connection rather than per HTTP request.
-- Full HTTP protocol validation and resource management are still under development.
+- Upstream TLS certificate and hostname verification are disabled. Upstream encryption therefore does not authenticate the backend.
+- Routing is connection-based rather than request-based. Subsequent requests on a persistent connection are forwarded to the initially selected backend.
+- HTTP traffic is still accepted; automatic HTTP-to-HTTPS redirects are not implemented.
+- HTTP listener address binding is not yet implemented; `ListenAddress` applies to HTTPS only.
+- HTTP/2, HTTP/3, explicit per-host TLS certificate selection and mutual TLS are not implemented.
+- Original HTTP headers are forwarded unchanged; automatic `X-Forwarded-*` header generation is not implemented.
+- Resource limits, idle tunnel timeouts, full HTTP validation and production hardening remain areas for development.
 
 Do not expose the current implementation directly to the public Internet.
 
@@ -199,18 +301,26 @@ Do not expose the current implementation directly to the public Internet.
 - [x] HTTP reverse proxy
 - [x] HTTPS upstream support
 - [x] Virtual thread concurrency
-- [x] XML configuration
-- [x] Custom logging engine
-- [ ] HTTPS listener
-- [ ] Configurable certificate verification
-- [ ] Listener address binding
+- [x] XML configuration and custom logging engine
+- [x] Dedicated client handler
+- [x] HTTPS listener and TLS termination
+- [x] Keystore-based certificate configuration
+- [x] Concurrent HTTP and HTTPS listeners
+- [ ] Configurable upstream certificate verification
+- [ ] HTTP listener address binding
+- [ ] HTTP-to-HTTPS redirection
+- [ ] Forwarded header support
 - [ ] HTTP request-level routing
+- [ ] Per-host certificates / explicit SNI configuration
 - [ ] Load balancing
-- [ ] Backend health checks
-- [ ] Automatic failover
+- [ ] Backend health checks and automatic failover
 - [ ] Traffic statistics
-- [ ] Dynamic configuration reload
+- [ ] Dynamic configuration and certificate reload
 - [ ] Solaris compatibility testing
+
+## License
+
+ArioReverse is licensed under the GNU General Public License, version 3. See [LICENSE](LICENSE) for details.
 
 ## About ArioSoft
 
