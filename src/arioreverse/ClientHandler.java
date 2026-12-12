@@ -35,6 +35,15 @@ public class ClientHandler
         try (client) {
             client.setSoTimeout(10000);
 
+            if (client instanceof SSLSocket tlsClient) {
+                tlsClient.startHandshake();
+                ProxyLog.logMsg(
+                        "Client TLS handshake completed: "
+                        + tlsClient.getSession().getProtocol(),
+                        ProxyLog.LogLevel.DEBUG
+                );
+            }
+
             InputStream in = client.getInputStream();
             ByteArrayOutputStream headers =
                     new ByteArrayOutputStream();

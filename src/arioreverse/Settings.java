@@ -1,14 +1,22 @@
 package arioreverse;
 
+import java.awt.GraphicsEnvironment;
 import java.io.File;
 import java.io.IOException;
-import java.awt.GraphicsEnvironment;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.util.Arrays;
 import java.util.Locale;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLServerSocketFactory;
 import javax.swing.JFileChooser;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
+import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
 import arioreverse.ProxyLog.LogLevel;
@@ -17,6 +25,9 @@ public final class Settings {
 
     private static String address;
     private static int port;
+    private static HttpsSettings httpsSettings;
+
+    record HttpsSettings(int port, SSLServerSocketFactory socketFactory) {}
 
     private Settings() {}
 
@@ -86,6 +97,12 @@ public final class Settings {
                     LogLevel.DEBUG
             );
 
+            Element https = (Element) settings.getElementsByTagName("Https").item(0);
+            if (https == null) {
+                https = getChildElement(doc.getDocumentElement(), "Https");
+            }
+            httpsSettings = https == null ? null : loadHttpsSettings(https, file);
+
             // Caricamento routing table
             NodeList routes = doc.getElementsByTagName("Route");
 
@@ -145,6 +162,57 @@ public final class Settings {
         }
     }
 
+    private static Element getChildElement(Element parent, String tag) {
+        for (Node child = parent.getFirstChild(); child != null; child = child.getNextSibling()) {
+            if (child instanceof Element element && element.getTagName().equals(tag)) {
+                return element;
+            }
+        }
+        return null;
+    }
+
+    private static HttpsSettings loadHttpsSettings(Element element, File configuration)
+            throws IOException, GeneralSecurityException {
+        int httpsPort = Integer.parseInt(getValue(element, "Port"));
+        if (httpsPort < 1 || httpsPort > 65535 || httpsPort == port) {
+            throw new IOException("HTTPS port must be between 1 and 65535 and differ from ListenPort");
+        }
+
+        String keyStorePath = getValue(element, "KeyStorePath");
+        if (keyStorePath.isEmpty()) {
+            throw new IOException("Missing HTTPS keystore path");
+        }
+
+        Path keyStoreFile = Path.of(keyStorePath);
+        if (!keyStoreFile.isAbsolute()) {
+            keyStoreFile = configuration.toPath().toAbsolutePath().resolveSibling(keyStoreFile);
+        }
+        char[] password = getText(element, "KeyStorePassword").toCharArray();
+        try {
+            KeyStore keyStore = KeyStore.getInstance(keyStoreFile.toFile(), password);
+            boolean hasPrivateKey = false;
+            for (var aliases = keyStore.aliases(); aliases.hasMoreElements();) {
+                if (keyStore.entryInstanceOf(aliases.nextElement(), KeyStore.PrivateKeyEntry.class)) {
+                    hasPrivateKey = true;
+                    break;
+                }
+            }
+            if (!hasPrivateKey) {
+                throw new IOException("HTTPS keystore must contain a private key and its certificate");
+            }
+
+            KeyManagerFactory keyManagers = KeyManagerFactory.getInstance(
+                    KeyManagerFactory.getDefaultAlgorithm());
+            keyManagers.init(keyStore, password);
+
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(keyManagers.getKeyManagers(), null, null);
+            return new HttpsSettings(httpsPort, context.getServerSocketFactory());
+        } finally {
+            Arrays.fill(password, '\0');
+        }
+    }
+
     private static File selectFile() throws IOException {
 
         if (GraphicsEnvironment.isHeadless()) {
@@ -183,6 +251,11 @@ public final class Settings {
 
     private static String getValue(Element element, String tag)
             throws IOException {
+        return getText(element, tag).trim();
+    }
+
+    private static String getText(Element element, String tag)
+            throws IOException {
 
         if (element == null)
             throw new IOException("Missing configuration section");
@@ -192,7 +265,7 @@ public final class Settings {
         if (nodes.getLength() == 0)
             throw new IOException("Missing XML tag: " + tag);
 
-        return nodes.item(0).getTextContent().trim();
+        return nodes.item(0).getTextContent();
     }
 
     public static String getAddress() {
@@ -201,5 +274,9 @@ public final class Settings {
 
     public static int getPort() {
         return port;
+    }
+
+    static HttpsSettings getHttpsSettings() {
+        return httpsSettings;
     }
 }
